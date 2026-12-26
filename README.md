@@ -1,8 +1,34 @@
+<div align="center">
+
 # DocGate-RAG
 
-Version-pinned hybrid technical documentation RAG (SQLite FTS5 + `sqlite-vec` + gated CPU reranking) with semantic caching, inline `[chunk_id]` citations, OpenTelemetry tracing, and a deterministic CI regression gate.
+**Version-pinned hybrid technical documentation RAG with SQLite FTS5 + `sqlite-vec`, gated CPU reranking, semantic caching, inline `[chunk_id]` citations, and a CI eval gate.**
 
-> **Demo GIF:** `![DocGate-RAG 30s Demo](docs/demo.gif)` *(Run `uvicorn app.main:app` and open `http://127.0.0.1:8000` to record the 30-second demo GIF directly from `ui/demo.html`.)*
+[![Eval Gate CI](https://github.com/voidlezzs9/docgate-rag/actions/workflows/eval-gate.yml/badge.svg)](https://github.com/voidlezzs9/docgate-rag/actions/workflows/eval-gate.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-SSE%20streaming-009688?logo=fastapi&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%2B%20sqlite--vec-003B57?logo=sqlite&logoColor=white)
+![Recall@5](https://img.shields.io/badge/Recall%405-0.9167-22c55e)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+<br />
+
+<img src="docs/demo.gif" alt="DocGate-RAG live SSE demo" width="840" />
+
+<sub>Cropped from the live UI (`ui/demo.html`) querying Godot 4.8, Blender 5.1, and FastAPI 0.168 · <a href="docs/demo.mp4">Full HD MP4</a></sub>
+
+</div>
+
+---
+
+## Why DocGate-RAG?
+
+| Highlight | What It Does |
+| --- | --- |
+| **Single-File Dual Index** | One SQLite DB (`data/docgate.db`) stores **3,182 chunks** from **400 official doc pages** with auto-synced FTS5 BM25 triggers and 384-dim `sqlite-vec` embeddings (`BAAI/bge-small-en-v1.5`). Zero Docker/Pinecone required. |
+| **Measured 5-Mode Ablation** | Benchmarks `bm25`, `dense`, `hybrid` (`RRF k=60`), `hybrid_rerank`, and `gated_hybrid` across **60 verified queries** (`30 exact_symbol` / `30 conceptual`; zero invented paths). |
+| **Data-Driven Gated Reranking** | Reranking helped `exact_symbol` Recall@5 (**+5.0 pts**) but hurt `conceptual` (**−16.7 pts**) and added **+215 ms** p50. Gating reranking behind `exact_symbol` hits the highest overall **Recall@5 (0.9167)** while cutting overall p50 latency by **58%**. |
+| **CI Regression & Security Gate** | GitHub Actions caches the corpus + index, fails PRs if `Recall@5` or `MRR@3` drops **>2%** below `evals/baseline.json`, and runs **10 prompt-injection / jailbreak tests** for free. |
 
 ---
 
@@ -30,9 +56,9 @@ flowchart LR
 
 ---
 
-## Retrieval Ablation (Real Measured Results)
+## Retrieval Ablation (Measured Results)
 
-Evaluated across **400 official documentation pages / 3,182 chunks** and **60 verified queries** (`30 exact_symbol`, `30 conceptual`; zero invented paths) in [`evals/golden_set.jsonl`](evals/golden_set.jsonl). Settings: RRF `k=60`, candidate pool `k=20`, eval `top_k=10`, `max_per_section=1`, warm ONNX embedder (`BAAI/bge-small-en-v1.5`) and FlashRank CPU reranker (`ms-marco-TinyBERT-L-2-v2`, cached locally in `data/.flashrank_cache`).
+Evaluated across **400 official documentation pages / 3,182 chunks** and **60 verified queries** (`30 exact_symbol`, `30 conceptual`) in [`evals/golden_set.jsonl`](evals/golden_set.jsonl). Settings: RRF `k=60`, candidate pool `k=20`, eval `top_k=10`, `max_per_section=1`, warm ONNX embedder (`BAAI/bge-small-en-v1.5`) and FlashRank CPU reranker (`ms-marco-TinyBERT-L-2-v2`, cached locally in `data/.flashrank_cache`).
 
 Full report: [`evals/ablation_report.md`](evals/ablation_report.md) · CI baseline: [`evals/baseline.json`](evals/baseline.json)
 
@@ -70,7 +96,7 @@ Full report: [`evals/ablation_report.md`](evals/ablation_report.md) · CI baseli
 
 ## Cost & Latency Summary ($ / 1k Queries)
 
-Illustrative projection grounded in the actual token count measured by our live `/query` smoke test (`~1,083` input tokens / `~23` output tokens for concise exact lookups; `~1,800` input / `~180` output for synthesis) using the pricing table in [`app/router.py`](app/router.py):
+Illustrative projection grounded in the token counts measured by the live `/query` stream (`~1,083` input / `~23` output tokens for concise exact lookups; `~1,800` input / `~180` output for synthesis) using the pricing table in [`app/router.py`](app/router.py):
 
 | Configuration | Assumed Model Mix | Cache Hit Rate | Avg. Est. $/1k Queries | Retrieval p50 (ms) |
 | --- | --- | ---: | ---: | ---: |
@@ -86,45 +112,98 @@ Illustrative projection grounded in the actual token count measured by our live 
 ## Where Reranking Hurt, Fixing Single-Label Eval Bias & What I'd Do Differently
 
 - **Where Reranking Hurt:** Running FlashRank's default `ms-marco-TinyBERT-L-2-v2` cross-encoder unconditionally (`hybrid_rerank`) improved **`exact_symbol` Recall@5 (`0.8500 → 0.9000`)**, but dropped **`conceptual` Recall@5 sharply (`0.9667 → 0.8000`)** and worsened **17 queries** vs. helping **11**—while adding **+215 ms p50 latency** (`33.92 ms → 249.58 ms`). Gating reranking behind `exact_symbol` (`gated_hybrid`) raised overall Recall@5 to **0.9167**, kept conceptual Substring@5 at **1.0000**, and cut overall p50 latency by **58%** (`249.58 ms → 105.47 ms`).
-- **Fixing Single-Label Eval Bias:** In the initial Phase 2 ablation, two of the top 5 "failures" were actually strict single-label evaluation bugs: for `fa-07` (`app.dependency_overrides`), retrieval surfaced the canonical page (`Testing Dependencies with Overrides > Use the app.dependency_overrides attribute`) at #1 while the label only listed `Settings and Environment Variables > Settings and testing`. For `gd-04` (`move_and_slide`), it surfaced `CharacterBody2D > Method Descriptions` at #2 while the label only listed `Description`. Adding section-level deduplication (`max_per_section=1`) and valid alternate section labels raised `hybrid` Recall@5 from `0.8667 → 0.9083` and `gated_hybrid` to **`0.9167`**.
+- **Fixing Single-Label Eval Bias:** In the initial Phase 2 ablation, two of the top 5 "failures" were strict single-label evaluation bugs: for `fa-07` (`app.dependency_overrides`), retrieval surfaced the canonical page (`Testing Dependencies with Overrides > Use the app.dependency_overrides attribute`) at #1 while the label only listed `Settings and Environment Variables > Settings and testing`. For `gd-04` (`move_and_slide`), it surfaced `CharacterBody2D > Method Descriptions` at #2 while the label only listed `Description`. Adding section-level deduplication (`max_per_section=1`) and valid alternate section labels raised `hybrid` Recall@5 from `0.8667 → 0.9083` and `gated_hybrid` to **`0.9167`**.
 - **What I'd Do Differently Next:**
-  1. Benchmark a stronger cross-encoder (e.g., `ms-marco-MiniLM-L-12-v2` or BGE reranker) against `TinyBERT-L-2-v2` on `exact_symbol` **MRR@3**—notice `hybrid` still beats `gated_hybrid` on `exact_symbol` MRR@3 (`0.7111` vs `0.6611`).
-  2. Tighten the query classifier with a small labeled set (several `bl-17` / `gd-02` misses came from borderline routing or generic query wording).
-  3. Normalize `section_path` aliases in `golden_set.jsonl` with graded relevance (`0/1/2`) instead of binary labels, since 4 of the remaining 5 `gated_hybrid` failures (`gd-08`, `gd-02`, `fa-17`, `gd-04`) retrieved genuinely relevant sibling sections.
-  4. Replace per-row Python cosine scans in `semantic_cache` with a dedicated `vec0` cache table once the cache exceeds ~10k entries.
+  1. Benchmark a stronger cross-encoder (`ms-marco-MiniLM-L-12-v2` or BGE reranker) against `TinyBERT-L-2-v2` on `exact_symbol` **MRR@3**—`hybrid` still edges `gated_hybrid` there (`0.7111` vs `0.6611`).
+  2. Tighten the query classifier with a small labeled set to cut borderline routing misses.
+  3. Adopt graded relevance (`0/1/2`) in `golden_set.jsonl`, since 4 of the remaining 5 `gated_hybrid` failures (`gd-08`, `gd-02`, `fa-17`, `gd-04`) retrieved genuinely relevant sibling sections.
+  4. Move `semantic_cache` cosine scans to a dedicated `vec0` table once the cache exceeds ~10k entries.
+
+---
+
+## Project Layout
+
+```text
+DocGate-RAG/
+├── app/
+│   ├── main.py              # FastAPI app: GET /, POST /query (SSE), GET /metrics, GET /health
+│   ├── router.py            # Query classifier, prompt-injection sanitizer, Gemini streamer, cost estimator
+│   └── telemetry.py         # OpenTelemetry spans (OTLP / Arize Phoenix) + SQLite query_logs aggregation
+├── ingest/
+│   ├── chunker.py           # Code-block-preserving Markdown & HTML chunker
+│   ├── fetch_docs.py        # Async fetcher for Godot 4.8, Blender 5.1, and FastAPI 0.168 docs
+│   └── load_corpus.py       # Idempotent batch embedder (fastembed) -> FTS5 + vec0
+├── retrieval/
+│   ├── schema.sql           # SQLite schema with FTS5 sync triggers & semantic_cache table
+│   ├── db.py                # sqlite-vec connection helper & vector serialization
+│   ├── hybrid.py            # bm25, dense, hybrid (RRF k=60), hybrid_rerank, gated_hybrid + section dedup
+│   └── cache.py             # Version-scoped semantic response cache
+├── evals/
+│   ├── golden_set.jsonl     # 60 verified queries (30 exact_symbol / 30 conceptual)
+│   ├── ablation.py          # 5-mode ablation runner producing Markdown report + baseline.json
+│   ├── ablation_report.md   # Latest measured benchmark & top failure cases
+│   ├── baseline.json        # Committed CI regression thresholds
+│   └── test_gate.py         # Recall@5/MRR@3 gate + 10 prompt-injection tests + optional DeepEval
+├── tests/
+│   ├── test_phase1.py       # Schema, chunking, FTS5, vec0, RRF, and idempotent ingest tests
+│   └── test_api.py          # SSE framing, citations, semantic cache scope isolation, /metrics tests
+├── ui/
+│   └── demo.html            # Single-file interactive SSE demo UI served at GET /
+├── docs/
+│   ├── demo.gif             # Inline README demo animation
+│   ├── demo-screenshot.png  # Static UI preview
+│   └── demo.mp4             # Full HD screen recording
+├── .github/workflows/
+│   └── eval-gate.yml        # Cached corpus build + pytest regression gate on push/PR
+├── pyproject.toml
+├── requirements.txt
+└── LICENSE
+```
+
+<details>
+<summary><strong>Static UI Preview</strong></summary>
+<br />
+<img src="docs/demo-screenshot.png" alt="DocGate-RAG static screenshot" width="840" />
+</details>
 
 ---
 
 ## Quickstart
 
 ```powershell
-# 1. Configure environment
-cp .env.example .env  # add GEMINI_API_KEY (optional for offline retrieval smoke test)
+# 1. Configure environment (GEMINI_API_KEY optional for offline retrieval smoke test)
+cp .env.example .env
 
-# 2. Fetch official docs (400 pages) & build data/docgate.db (3,182 chunks)
-.\.venv\Scripts\python.exe -m ingest.fetch_docs --clean
-.\.venv\Scripts\python.exe -m ingest.load_corpus
+# 2. Install dependencies
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 
-# 3. Run 5-mode ablation & regenerate evals/baseline.json
-.\.venv\Scripts\python.exe evals/ablation.py
+# 3. Fetch official docs (400 pages) & build data/docgate.db (3,182 chunks)
+python -m ingest.fetch_docs --clean
+python -m ingest.load_corpus
 
-# 4. Run full test suite (unit + API + CI regression gate + 10 prompt-injection tests)
-.\.venv\Scripts\python.exe -m pytest -v
+# 4. Run 5-mode ablation & regenerate evals/baseline.json
+python evals/ablation.py
 
-# 5. Start the API + Demo UI (http://127.0.0.1:8000)
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+# 5. Run full test suite (unit + API + CI regression gate + 10 prompt-injection tests)
+pytest -v
+
+# 6. Start the API + Demo UI (http://127.0.0.1:8000)
+uvicorn app.main:app --reload
 ```
 
 ### API Endpoints
 
-- `GET /` — Single-file interactive Demo UI (`ui/demo.html`)
-- `POST /query` — SSE streaming (`token`, `meta` with `citations`, `route_model`, `cache_hit`, `effective_mode`, latencies, `est_cost_usd`, and `done`)
-- `GET /metrics` — Aggregated `p50`/`p95` latency, TTFT, cache hit rate, and `$/1k` queries from `query_logs`
-- `GET /health` — Service status and SQLite table counts
+| Endpoint | Description |
+| --- | --- |
+| `GET /` | Single-file interactive Demo UI (`ui/demo.html`) |
+| `POST /query` | SSE streaming (`token`, `meta` with `citations`, `route_model`, `cache_hit`, `effective_mode`, latencies, `est_cost_usd`, and `done`) |
+| `GET /metrics` | Aggregated `p50`/`p95` latency, TTFT, cache hit rate, and `$/1k` queries from `query_logs` |
+| `GET /health` | Service status and SQLite table counts |
 
-### CI Regression Gate & Security Tests
+---
 
-[`.github/workflows/eval-gate.yml`](.github/workflows/eval-gate.yml) runs `pytest -v` on every push and pull request:
-- Fails if `gated_hybrid` **Recall@5** or **MRR@3** drops more than **2%** below `evals/baseline.json`.
-- Verifies **10 prompt-injection / indirect-jailbreak payloads** inside retrieved chunks are neutralized while preserving balanced `<context>` framing and `[chunk_id]` citations.
-- Gates DeepEval faithfulness behind `RUN_LLM_EVALS=1` so PR CI stays zero-cost.
+## License
+
+[MIT](LICENSE) © 2026 Voidlezzs9
