@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DocGate-RAG — Grounded Technical Docs Assistant</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #121a30;
+      --surface-2: #182341;
+      --border: #26355d;
+      --text: #e7eefc;
+      --muted: #93a4c9;
+      --accent: #5da9ff;
+      --accent-soft: rgba(93, 169, 255, 0.14);
+      --green: #38d39f;
+      --green-soft: rgba(56, 211, 159, 0.14);
+      --amber: #f5b942;
+      --amber-soft: rgba(245, 185, 66, 0.14);
+      --radius: 12px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at top right, #162247 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.55;
+    }
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 20px 56px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, #3b82f6, #14b8a6);
+      font-weight: 800;
+      font-size: 16px;
+      color: #fff;
+      box-shadow: 0 6px 20px rgba(59, 130, 246, 0.35);
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 2px 0 0;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+    .panel {
+      background: rgba(18, 26, 48, 0.92);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.25);
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 720px) {
+      .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    label {
+      display: block;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    select, textarea, input[type="number"] {
+      width: 100%;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-family: inherit;
+      font-size: 0.9rem;
+      outline: none;
+    }
+    select:focus, textarea:focus, input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+    .query-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      align-items: stretch;
+    }
+    textarea {
+      resize: vertical;
+      min-height: 54px;
+      max-height: 150px;
+    }
+    button.primary {
+      background: linear-gradient(135deg, #3b82f6, #2563eb);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 0 22px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      cursor: pointer;
+      transition: transform 0.08s ease, opacity 0.15s ease;
+      white-space: nowrap;
+    }
+    button.primary:hover:not(:disabled) { transform: translateY(-1px); }
+    button.primary:disabled { opacity: 0.55; cursor: wait; }
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .preset {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .preset:hover {
+      color: var(--text);
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 16px 0 12px;
+      min-height: 30px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-family: var(--mono);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .badge.hit { background: var(--green-soft); border-color: rgba(56, 211, 159, 0.45); color: var(--green); }
+    .badge.miss { background: var(--amber-soft); border-color: rgba(245, 185, 66, 0.45); color: var(--amber); }
+    .badge.accent { background: var(--accent-soft); border-color: rgba(93, 169, 255, 0.45); color: var(--accent); }
+    .answer-box {
+      min-height: 110px;
+      font-size: 0.96rem;
+      color: var(--text);
+    }
+    .answer-box.empty { color: var(--muted); }
+    .answer-box p { margin: 0 0 10px; }
+    .answer-box p:last-child { margin-bottom: 0; }
+    .answer-box ul { margin: 6px 0 10px 20px; padding: 0; }
+    .answer-box li { margin: 4px 0; }
+    .answer-box code {
+      font-family: var(--mono);
+      font-size: 0.86em;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 1px 5px;
+      color: #a5d6ff;
+    }
+    .answer-box pre {
+      margin: 10px 0;
+      padding: 12px;
+      background: #0d1426;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    .answer-box pre code {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: var(--text);
+    }
+    .answer-box .error-msg {
+      color: #fda4af;
+      background: rgba(244, 63, 94, 0.12);
+      border: 1px solid rgba(244, 63, 94, 0.35);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: var(--mono);
+      font-size: 0.84rem;
+    }
+    .cite-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      margin: 0 2px;
+      border-radius: 5px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(93, 169, 255, 0.45);
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.8em;
+      text-decoration: none;
+    }
+    .cite-pill:hover { background: rgba(93, 169, 255, 0.28); }
+    .section-title {
+      margin: 18px 0 10px;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .citations {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 10px;
+    }
+    .cite-card {
+      display: block;
+      text-decoration: none;
+      color: inherit;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      transition: border-color 0.15s ease, transform 0.1s ease;
+    }
+    .cite-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .cite-card.highlight { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .cite-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      color: var(--accent);
+    }
+    .cite-path {
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .cite-meta {
+      font-size: 0.75rem;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+    .cursor {
+      display: inline-block;
+      width: 7px;
+      height: 1em;
+      background: var(--accent);
+      vertical-align: text-bottom;
+      animation: blink 1s steps(2, start) infinite;
+    }
+    @keyframes blink { to { visibility: hidden; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="logo">DG</div>
+        <div>
+          <h1>DocGate-RAG</h1>
+          <p class="subtitle">Version-pinned hybrid retrieval (SQLite FTS5 + sqlite-vec) with gated CPU reranking &amp; inline citations</p>
+        </div>
+      </div>
+      <div class="status-pill" id="health-pill"><span class="dot"></span>Connecting...</div>
+    </header>
+
+    <section class="panel">
+      <div class="controls">
+        <div>
+          <label for="framework">Framework</label>
+          <select id="framework">
+            <option value="">All Frameworks</option>
+            <option value="godot" selected>Godot</option>
+            <option value="blender">Blender (bpy)</option>
+            <option value="fastapi">FastAPI</option>
+          </select>
+        </div>
+        <div>
+          <label for="version">Version</label>
+          <select id="version">
+            <option value="">Any Version</option>
+            <option value="4.8" selected>4.8</option>
+            <option value="5.1">5.1</option>
+            <option value="0.168">0.168</option>
+          </select>
+        </div>
+        <div>
+          <label for="mode">Retrieval Mode</label>
+          <select id="mode">
+            <option value="gated_hybrid" selected>gated_hybrid (default)</option>
+            <option value="hybrid">hybrid (RRF k=60)</option>
+            <option value="hybrid_rerank">hybrid_rerank (FlashRank)</option>
+            <option value="dense">dense (sqlite-vec)</option>
+            <option value="bm25">bm25 (FTS5)</option>
+          </select>
+        </div>
+        <div>
+          <label for="top-k">Top K</label>
+          <input id="top-k" type="number" min="1" max="10" value="4" />
+        </div>
+      </div>
+
+      <div class="query-row">
+        <textarea id="query" placeholder="Ask a version-specific Godot 4.8, Blender 5.1, or FastAPI question..."></textarea>
+        <button class="primary" id="ask-btn">Ask Docs</button>
+      </div>
+
+      <div class="presets">
+        <button class="preset" data-fw="godot" data-ver="4.8" data-q="Which uniform hint is used to read the screen texture in Godot 4 canvas_item shaders?">Godot shader hint</button>
+        <button class="preset" data-fw="blender" data-ver="5.1" data-q="Which bpy operator exports a scene to glTF 2.0 or GLB format?">Blender glTF export</button>
+        <button class="preset" data-fw="fastapi" data-ver="0.168" data-q="How do you test FastAPI routes that rely on lifespan startup and shutdown resources?">FastAPI lifespan tests</button>
+        <button class="preset" data-fw="godot" data-ver="4.8" data-q="When should you use an autoload singleton instead of regular nodes?">Godot autoloads vs nodes</button>
+      </div>
+    </section>
+
+    <div class="badges" id="badges"></div>
+
+    <section class="panel">
+      <div class="answer-box empty" id="answer">Enter a question above to stream a grounded answer with inline [chunk_id] citations.</div>
+    </section>
+
+    <div id="citations-wrap" hidden>
+      <div class="section-title">Citations</div>
+      <div class="citations" id="citations"></div>
+    </div>
+  </div>
+
+  <script>
+    const fwVersions = { godot: "4.8", blender: "5.1", fastapi: "0.168", "": "" };
+    const fwEl = document.getElementById("framework");
+    const verEl = document.getElementById("version");
+    const modeEl = document.getElementById("mode");
+    const topKEl = document.getElementById("top-k");
+    const queryEl = document.getElementById("query");
+    const askBtn = document.getElementById("ask-btn");
+    const answerEl = document.getElementById("answer");
+    const badgesEl = document.getElementById("badges");
+    const citationsWrap = document.getElementById("citations-wrap");
+    const citationsEl = document.getElementById("citations");
+    const healthPill = document.getElementById("health-pill");
+
+    fwEl.addEventListener("change", () => {
+      verEl.value = fwVersions[fwEl.value] ?? "";
+    });
+
+    document.querySelectorAll(".preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        fwEl.value = btn.dataset.fw;
+        verEl.value = btn.dataset.ver;
+        queryEl.value = btn.dataset.q;
+        runQuery();
+      });
+    });
+
+    queryEl.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        runQuery();
+      }
+    });
+
+    askBtn.addEventListener("click", runQuery);
+
+    async function loadHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        const n = data.db_stats?.chunks ?? 0;
+        healthPill.innerHTML = `<span class="dot"></span>${n.toLocaleString()} chunks ready`;
+      } catch {
+        healthPill.textContent = "Offline";
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (c) => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+      ));
+    }
+
+    function formatInlineMarkdown(escaped, citationsById) {
+      let out = escaped.replace(/`([^`]+)`/g, "<code>$1</code>");
+      out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      out = out.replace(/\[(\d+)\]/g, (full, id) => {
+        const cite = citationsById[id];
+        if (!cite) return full;
+        return `<a class="cite-pill" href="${escapeHtml(cite.source_url)}" target="_blank" rel="noopener" data-cid="${id}">[${id}]</a>`;
+      });
+      return out;
+    }
+
+    function renderMarkdownSafe(text, citationsById) {
+      const segments = String(text).split(/```(?:[a-zA-Z0-9_+-]+)?\n?([\s\S]*?)```/g);
+      let html = "";
+      for (let i = 0; i < segments.length; i++) {
+        if (i % 2 === 1) {
+          html += `<pre><code>${escapeHtml(segments[i].trimEnd())}</code></pre>`;
+          continue;
+        }
+        const lines = segments[i].split("\n");
+        let inList = false;
+        let paraLines = [];
+        const flushPara = () => {
+          if (paraLines.length) {
+            html += `<p>${paraLines.join("<br>")}</p>`;
+            paraLines = [];
+          }
+        };
+        const flushList = () => {
+          if (inList) {
+            html += "</ul>";
+            inList = false;
+          }
+        };
+        for (const rawLine of lines) {
+          const trimmed = rawLine.trim();
+          const bullet = trimmed.match(/^(?:\*|-)\s+(.*)$/);
+          if (!trimmed) {
+            flushPara();
+            flushList();
+          } else if (bullet) {
+            flushPara();
+            if (!inList) { html += "<ul>"; inList = true; }
+            html += `<li>${formatInlineMarkdown(escapeHtml(bullet[1]), citationsById)}</li>`;
+          } else {
+            flushList();
+            paraLines.push(formatInlineMarkdown(escapeHtml(trimmed), citationsById));
+          }
+        }
+        flushPara();
+        flushList();
+      }
+      return html;
+    }
+
+    function renderAnswerWithCitations(text, citationsById, streaming) {
+      let html = renderMarkdownSafe(text, citationsById);
+      if (streaming) html += '<span class="cursor"></span>';
+      answerEl.innerHTML = html;
+      answerEl.querySelectorAll(".cite-pill").forEach((pill) => {
+        pill.addEventListener("mouseenter", () => {
+          document.getElementById(`cite-card-${pill.dataset.cid}`)?.classList.add("highlight");
+        });
+        pill.addEventListener("mouseleave", () => {
+          document.getElementById(`cite-card-${pill.dataset.cid}`)?.classList.remove("highlight");
+        });
+      });
+    }
+
+    function renderCitations(citations) {
+      if (!citations?.length) {
+        citationsWrap.hidden = true;
+        return;
+      }
+      citationsWrap.hidden = false;
+      citationsEl.innerHTML = citations.map((c) => `
+        <a class="cite-card" id="cite-card-${c.chunk_id}" href="${escapeHtml(c.source_url)}" target="_blank" rel="noopener">
+          <div class="cite-top">
+            <span>[${c.chunk_id}] ${escapeHtml(c.framework)} ${escapeHtml(c.engine_version)}</span>
+            <span>score ${Number(c.score).toFixed(4)}</span>
+          </div>
+          <div class="cite-path">${escapeHtml(c.section_path)}</div>
+          <div class="cite-meta">${escapeHtml(c.doc_id || "")}</div>
+        </a>
+      `).join("");
+    }
+
+    function renderBadges(meta) {
+      const cacheBadge = meta.cache_hit
+        ? `<span class="badge hit">CACHE HIT (${Number(meta.cache_similarity).toFixed(3)})</span>`
+        : `<span class="badge miss">CACHE MISS</span>`;
+      const rerank = Number(meta.rerank_ms || 0) > 0 ? ` · rerank ${meta.rerank_ms}ms` : "";
+      const effective = meta.effective_mode && meta.effective_mode !== meta.mode
+        ? `${meta.mode} → ${meta.effective_mode}`
+        : meta.mode;
+      const fallbackTag = meta.fallback_used ? " (fallback)" : "";
+      badgesEl.innerHTML = [
+        cacheBadge,
+        `<span class="badge accent">${escapeHtml(meta.query_type)} → ${escapeHtml(meta.route_model)}${fallbackTag}</span>`,
+        `<span class="badge">mode: ${escapeHtml(effective)}</span>`,
+        `<span class="badge">retrieval ${meta.retrieval_ms}ms${rerank}</span>`,
+        `<span class="badge">TTFT ${meta.ttft_ms ?? 0}ms</span>`,
+        `<span class="badge">est. $${Number(meta.est_cost_usd || 0).toFixed(6)}</span>`,
+      ].join("");
+    }
+
+    let activeController = null;
+
+    async function runQuery() {
+      const q = queryEl.value.trim();
+      if (!q) return;
+
+      if (activeController) {
+        activeController.abort();
+      }
+      const controller = new AbortController();
+      activeController = controller;
+
+      askBtn.disabled = true;
+      answerEl.classList.remove("empty");
+      answerEl.innerHTML = '<span class="cursor"></span>';
+      badgesEl.innerHTML = `<span class="badge">Streaming...</span>`;
+      citationsWrap.hidden = true;
+
+      let fullText = "";
+      let citationsById = {};
+      let hadError = false;
+
+      try {
+        const res = await fetch("/query", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            query: q,
+            framework: fwEl.value || null,
+            engine_version: verEl.value || null,
+            mode: modeEl.value,
+            top_k: Number(topKEl.value) || 4,
+            use_cache: true,
+          }),
+        });
+        if (!res.ok || !res.body) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() ?? "";
+
+          for (const frame of frames) {
+            const line = frame.split("\n").find((l) => l.startsWith("data: "));
+            if (!line) continue;
+            const event = JSON.parse(line.slice(6));
+            if (event.type === "token") {
+              fullText += event.text;
+              renderAnswerWithCitations(fullText, citationsById, true);
+            } else if (event.type === "error") {
+              hadError = true;
+              answerEl.innerHTML = `<div class="error-msg">${escapeHtml(event.message || "Upstream LLM error")}</div>`;
+              badgesEl.innerHTML = `<span class="badge miss">UPSTREAM ERROR</span>`;
+            } else if (event.type === "meta") {
+              (event.citations || []).forEach((c) => { citationsById[String(c.chunk_id)] = c; });
+              renderBadges(event);
+              renderCitations(event.citations || []);
+              renderAnswerWithCitations(fullText, citationsById, false);
+            } else if (event.type === "done" && !hadError) {
+              renderAnswerWithCitations(fullText, citationsById, false);
+            }
+          }
+        }
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        answerEl.innerHTML = `<div class="error-msg">Request failed: ${escapeHtml(err.message)}</div>`;
+        badgesEl.innerHTML = "";
+      } finally {
+        if (activeController === controller) {
+          activeController = null;
+          askBtn.disabled = false;
+        }
+      }
+    }
+
+    loadHealth();
+  </script>
+</body>
+</html>

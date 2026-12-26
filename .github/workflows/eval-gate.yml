@@ -1,0 +1,43 @@
+name: Eval Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main, "release/**"]
+  workflow_dispatch:
+
+jobs:
+  eval-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          pip install fastapi uvicorn pydantic pydantic-settings httpx sqlite-vec fastembed flashrank \
+            google-genai opentelemetry-api opentelemetry-sdk pytest pytest-asyncio python-dotenv
+      - run: pytest -v
+
+  faithfulness-eval:
+    needs: eval-gate
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')))
+    runs-on: ubuntu-latest
+    env:
+      RUN_LLM_EVALS: "1"
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run optional DeepEval faithfulness test
+        run: |
+          if [ -z "$GEMINI_API_KEY" ] && [ -z "$OPENAI_API_KEY" ]; then
+            echo "Skipping DeepEval faithfulness: neither GEMINI_API_KEY nor OPENAI_API_KEY secret is set."
+            exit 0
+          fi
+          pip install deepeval fastapi uvicorn pydantic pydantic-settings httpx sqlite-vec fastembed \
+            flashrank google-genai openai opentelemetry-api opentelemetry-sdk pytest pytest-asyncio python-dotenv
+          pytest evals/test_gate.py -k faithfulness -v
