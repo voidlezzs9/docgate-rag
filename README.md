@@ -6,7 +6,6 @@
 
 [![Eval Gate CI](https://github.com/voidlezzs9/docgate-rag/actions/workflows/eval-gate.yml/badge.svg)](https://github.com/voidlezzs9/docgate-rag/actions/workflows/eval-gate.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-SSE%20streaming-009688?logo=fastapi&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%2B%20sqlite--vec-003B57?logo=sqlite&logoColor=white)
 ![Recall@5](https://img.shields.io/badge/Recall%405-0.9167-22c55e)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
