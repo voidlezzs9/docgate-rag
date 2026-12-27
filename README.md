@@ -10,6 +10,8 @@
 ![Recall@5](https://img.shields.io/badge/Recall%405-0.9167-22c55e)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+**Live Demo:** [docgate-rag.onrender.com](https://docgate-rag.onrender.com/) *(Render free tier — first request may take ~50s to wake from sleep)*
+
 <br />
 
 <img src="docs/demo.gif" alt="DocGate-RAG live SSE demo" width="840" />
