@@ -1,0 +1,26 @@
+services:
+  docgate-rag:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PREBUILD_CORPUS: "1"
+    ports:
+      - "${PORT:-8000}:8000"
+    environment:
+      - PORT=8000
+      - DB_PATH=data/docgate.db
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - ENABLE_RERANKER=${ENABLE_RERANKER:-true}
+    volumes:
+      - docgate_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import http.client, sys; c = http.client.HTTPConnection('127.0.0.1', 8000, timeout=3); c.request('GET', '/health'); sys.exit(0 if c.getresponse().status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  docgate_data:

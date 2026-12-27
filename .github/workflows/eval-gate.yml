@@ -37,6 +37,13 @@ jobs:
       - name: Run deterministic tests and CI regression gate
         run: pytest -v
 
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Dockerfile builds cleanly
+        run: docker build --build-arg PREBUILD_CORPUS=0 -t docgate-rag:ci .
+
   faithfulness-eval:
     needs: eval-gate
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')))
