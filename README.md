@@ -25,10 +25,10 @@
 
 | Highlight | What It Does |
 | --- | --- |
-| **Single-File Dual Index** | One SQLite DB (`data/docgate.db`) stores **3,182 chunks** from **400 official doc pages** with auto-synced FTS5 BM25 triggers and 384-dim `sqlite-vec` embeddings (`BAAI/bge-small-en-v1.5`). Zero Docker/Pinecone required. |
-| **Measured 5-Mode Ablation** | Benchmarks `bm25`, `dense`, `hybrid` (`RRF k=60`), `hybrid_rerank`, and `gated_hybrid` across **60 verified queries** (`30 exact_symbol` / `30 conceptual`; zero invented paths). |
-| **Data-Driven Gated Reranking** | Reranking helped `exact_symbol` Recall@5 (**+5.0 pts**) but hurt `conceptual` (**−16.7 pts**) and added **+215 ms** p50. Gating reranking behind `exact_symbol` hits the highest overall **Recall@5 (0.9167)** while cutting overall p50 latency by **58%**. |
-| **CI Regression & Security Gate** | GitHub Actions caches the corpus + index, fails PRs if `Recall@5` or `MRR@3` drops **>2%** below `evals/baseline.json`, and runs **10 prompt-injection / jailbreak tests** for free. |
+| **Local-First + Dockerized** | One SQLite DB (`data/docgate.db`) stores **3,182 chunks** from **400 official doc pages** (FTS5 BM25 + 384-dim `sqlite-vec` embeddings). Boots in one command via `docker compose up --build`; see [`SCALING.md`](SCALING.md) for the PostgreSQL + `pgvector` + Redis scaling path. |
+| **Measured 5-Mode Ablation** | Benchmarks `bm25`, `dense`, `hybrid` (`RRF k=60`), `hybrid_rerank`, and `gated_hybrid` across **60 verified queries** (`30 exact_symbol` / `30 conceptual`). |
+| **Gated CPU Reranking** | Reranking helped `exact_symbol` Recall@5 (**+5 pts**) but hurt `conceptual` (**−17 pts**) and added **~215 ms** p50. Running FlashRank only on `exact_symbol` queries reaches **~92% Recall@5** (`0.9167`) while cutting p50 latency by **58%** (`~250 ms` → `~105 ms`). |
+| **CI Regression & Security Gate** | GitHub Actions caches the corpus + index, fails PRs if `Recall@5` or `MRR@3` drops **>2%** below `evals/baseline.json`, runs **10 prompt-injection tests**, and verifies the Docker build. |
 
 ---
 
@@ -113,11 +113,11 @@ Illustrative projection grounded in the token counts measured by the live `/quer
 
 - **Where Reranking Hurt:** Running FlashRank's default `ms-marco-TinyBERT-L-2-v2` cross-encoder unconditionally (`hybrid_rerank`) improved **`exact_symbol` Recall@5 (`0.8500 → 0.9000`)**, but dropped **`conceptual` Recall@5 sharply (`0.9667 → 0.8000`)** and worsened **17 queries** vs. helping **11**—while adding **+215 ms p50 latency** (`33.92 ms → 249.58 ms`). Gating reranking behind `exact_symbol` (`gated_hybrid`) raised overall Recall@5 to **0.9167**, kept conceptual Substring@5 at **1.0000**, and cut overall p50 latency by **58%** (`249.58 ms → 105.47 ms`).
 - **Fixing Single-Label Eval Bias:** In the initial Phase 2 ablation, two of the top 5 "failures" were strict single-label evaluation bugs: for `fa-07` (`app.dependency_overrides`), retrieval surfaced the canonical page (`Testing Dependencies with Overrides > Use the app.dependency_overrides attribute`) at #1 while the label only listed `Settings and Environment Variables > Settings and testing`. For `gd-04` (`move_and_slide`), it surfaced `CharacterBody2D > Method Descriptions` at #2 while the label only listed `Description`. Adding section-level deduplication (`max_per_section=1`) and valid alternate section labels raised `hybrid` Recall@5 from `0.8667 → 0.9083` and `gated_hybrid` to **`0.9167`**.
-- **What I'd Do Differently Next:**
-  1. Benchmark a stronger cross-encoder (`ms-marco-MiniLM-L-12-v2` or BGE reranker) against `TinyBERT-L-2-v2` on `exact_symbol` **MRR@3**—`hybrid` still edges `gated_hybrid` there (`0.7111` vs `0.6611`).
-  2. Tighten the query classifier with a small labeled set to cut borderline routing misses.
-  3. Adopt graded relevance (`0/1/2`) in `golden_set.jsonl`, since 4 of the remaining 5 `gated_hybrid` failures (`gd-08`, `gd-02`, `fa-17`, `gd-04`) retrieved genuinely relevant sibling sections.
-  4. Move `semantic_cache` cosine scans to a dedicated `vec0` table once the cache exceeds ~10k entries.
+- **Known Limitations & Scaling Path:**
+  - **Corpus scale:** `sqlite-vec` runs brute-force vector scans. It stays under ~25 ms at 3,182 chunks, but slows down past ~50k–100k chunks.
+  - **Concurrency & multi-tenancy:** Single-file SQLite isn't suited for multiple horizontally scaled API pods or enterprise per-user ACLs. See [`SCALING.md`](SCALING.md) for the exact swap to PostgreSQL (`pgvector` HNSW + `tsvector` with SQL ACL pre-filtering) and Redis.
+  - **Reranker trade-off:** `hybrid` still edges `gated_hybrid` on `exact_symbol` MRR@3 (`0.7111` vs `0.6611`); a stronger cross-encoder (`MiniLM-L-12-v2` or BGE) is the next experiment.
+  - **Eval set size:** 60 verified queries catch regressions cleanly in CI, but production use would need graded relevance (`0/1/2`) and nightly sampled traffic evals.
 
 ---
 
@@ -154,7 +154,11 @@ DocGate-RAG/
 │   ├── demo-screenshot.png  # Static UI preview
 │   └── demo.mp4             # Full HD screen recording
 ├── .github/workflows/
-│   └── eval-gate.yml        # Cached corpus build + pytest regression gate on push/PR
+│   └── eval-gate.yml        # Cached corpus build + pytest regression gate + Docker build check
+├── Dockerfile               # Non-root container image (pre-builds SQLite index at build time)
+├── docker-compose.yml       # One-command local startup
+├── render.yaml              # Render Blueprint for live demo deployment
+├── SCALING.md               # SQLite -> PostgreSQL + pgvector + Redis migration guide
 ├── pyproject.toml
 ├── requirements.txt
 └── LICENSE
@@ -169,6 +173,16 @@ DocGate-RAG/
 ---
 
 ## Quickstart
+
+### Option A: Docker (One Command)
+
+```bash
+# Optional: export GEMINI_API_KEY=... for live LLM synthesis (runs in retrieval + citation mode without a key)
+docker compose up --build
+# Serves the API and Demo UI on port 8000
+```
+
+### Option B: Local Python
 
 ```powershell
 # 1. Configure environment (GEMINI_API_KEY optional for offline retrieval smoke test)
